@@ -7,7 +7,8 @@ import numpy as np
 import pygame
 from settings import TEXTURE_SIZE, SKY_COLOR, FLOOR_COLOR, PLANE_LEN
 
-T = TEXTURE_SIZE
+T       = TEXTURE_SIZE
+TWO_PI  = 2.0 * math.pi
 
 
 class Renderer:
@@ -19,6 +20,11 @@ class Renderer:
         self._sky      = np.array(SKY_COLOR,   dtype=np.uint8)
         self._floor    = np.array(FLOOR_COLOR, dtype=np.uint8)
         self._floor_tex = textures.get('floor')  # (T,T,3) or None
+        self._sky_tex   = textures.get('sky')    # (sh//2, sky_w, 3) or None
+
+        # Per-column view-angle offset (matches raycaster's projection plane mapping)
+        camera_x         = 2.0 * np.arange(sw, dtype=np.float32) / sw - 1.0
+        self._col_angles = np.arctan(camera_x * PLANE_LEN)
 
         # Precompute column index array for floor casting
         self._cols = np.arange(sw, dtype=np.float32).reshape(1, -1)
@@ -29,8 +35,14 @@ class Renderer:
         buf = self._buf
         hh  = self.sh // 2
 
-        # --- sky fill ---
-        buf[:hh, :] = self._sky
+        # --- sky ---
+        if self._sky_tex is not None:
+            sky_w = self._sky_tex.shape[1]
+            angles = pa + self._col_angles
+            sky_x  = (angles * (sky_w / TWO_PI)).astype(np.int32) % sky_w
+            buf[:hh, :] = self._sky_tex[:, sky_x]
+        else:
+            buf[:hh, :] = self._sky
 
         # --- floor ---
         if self._floor_tex is not None:

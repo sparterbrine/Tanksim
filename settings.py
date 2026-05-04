@@ -23,7 +23,7 @@ SHOOT_COOLDOWN   = 0.5            # seconds between shots
 # Bullets
 BULLET_SPEED      = 0.20
 BULLET_DAMAGE     = 25
-BULLET_HIT_RADIUS = 1.5
+BULLET_HIT_RADIUS = .3
 
 # Enemies
 ENEMY_SPEED          = 0.025

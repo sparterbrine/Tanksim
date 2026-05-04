@@ -218,6 +218,8 @@ def main():
         renderer.draw(screen, wh, wt, wx, ws, zb, player.x, player.y, player.angle)
         sprite_rend.render(screen, enemies, bullets,
                            player.x, player.y, player.angle, zb)
+        sprite_rend.debug_draw_hitboxes(screen, enemies,
+                                        player.x, player.y, player.angle)
 
         gun_flash_t = max(0.0, gun_flash_t - dt)
         if gun_flash_t > 0:

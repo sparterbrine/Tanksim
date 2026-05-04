@@ -15,7 +15,7 @@ Enemy orientation — three modes (checked in priority order)
 import os
 import math
 import pygame
-from settings import WIDTH, HEIGHT, PLANE_LEN
+from settings import WIDTH, HEIGHT, PLANE_LEN, BULLET_HIT_RADIUS
 
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets')
 N_FRAMES   = 8
@@ -239,3 +239,21 @@ class SpriteRenderer:
                 if tz < z_buf[sx]:
                     surface.blit(scaled, (sx, draw_sy),
                                  pygame.Rect(sx - draw_sx, 0, 1, sprite_h))
+
+    # ------------------------------------------------------------------
+    def debug_draw_hitboxes(self, surface, enemies, px, py, pa):
+        """Project each enemy's bullet hit-radius onto the screen as a magenta circle."""
+        for e in enemies:
+            if not e.alive:
+                continue
+            tx, tz = self._project(e.x, e.y, px, py, pa)
+            if tz <= 0.1:
+                continue
+            screen_x = int((self.sw / 2) * (1 + tx / tz))
+            screen_y = self.sh // 2
+            radius   = max(2, int(BULLET_HIT_RADIUS * self.sh / tz))
+            pygame.draw.circle(surface, (255, 0, 255), (screen_x, screen_y), radius, 2)
+            pygame.draw.line(surface, (255, 0, 255),
+                             (screen_x - 6, screen_y), (screen_x + 6, screen_y), 1)
+            pygame.draw.line(surface, (255, 0, 255),
+                             (screen_x, screen_y - 6), (screen_x, screen_y + 6), 1)
