@@ -24,6 +24,8 @@ from renderer  import Renderer
 from player    import Player
 from enemy     import Enemy
 from sprites   import SpriteRenderer
+from sprites   import SpriteRenderer
+from audio     import MusicPlayer  # <--- Add this line
 
 
 # ---------------------------------------------------------------------------
@@ -155,6 +157,11 @@ def main():
     renderer       = Renderer(WIDTH, HEIGHT, textures)
     sprite_rend    = SpriteRenderer(WIDTH, HEIGHT)
 
+    # --- NEW AUDIO INITIALIZATION ---
+    music_player = MusicPlayer()
+    music_player.play_background("assets/combat_bgm.ogg")
+    music_changed_for_end = False # Tracks if we've already swapped to the end-game music
+
     player, enemies, bullets = new_game()
     game_over     = False
     victory       = False
@@ -171,9 +178,12 @@ def main():
                 if event.key == pygame.K_ESCAPE:
                     pygame.quit(); sys.exit()
                 if event.key == pygame.K_r:
+                    # --- RESTART GAME & MUSIC ---
                     player, enemies, bullets = new_game()
                     game_over = False
                     victory   = False
+                    music_changed_for_end = False
+                    music_player.play_background("assets/combat_bgm.ogg")
                 if event.key == pygame.K_SPACE and not game_over and not victory:
                     b = player.shoot()
                     if b:
@@ -211,6 +221,14 @@ def main():
                 game_over = True
             elif len(enemies) == 0:
                 victory = True
+
+        # --- NEW MUSIC STATE HANDLING ---
+        if (game_over or victory) and not music_changed_for_end:
+            if game_over:
+                music_player.play_event_music("assets/defeat.ogg", loop=0)
+            elif victory:
+                music_player.play_event_music("assets/victory.ogg", loop=0)
+            music_changed_for_end = True
 
         # ---- render --------------------------------------------------------
         wh, wt, wx, ws, zb = raycaster.cast(player.x, player.y, player.angle)
