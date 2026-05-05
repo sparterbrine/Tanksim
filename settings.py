@@ -41,6 +41,15 @@ TEXTURE_SIZE = 64
 SKY_COLOR   = (30,  30,  55)
 FLOOR_COLOR = (65,  58,  45)
 
-# Minimap
+# Minimap (kept for reference; replaced by periscope in gameplay)
 MINIMAP_SCALE  = 6
 MINIMAP_MARGIN = 10
+
+# Periscope viewport
+PERI_W         = 320          # pixels wide
+PERI_H         = 200          # pixels tall
+PERI_MARGIN    = 10           # screen margin from top-left
+PERI_ROT_SPEED = 0.030        # radians per keyboard hold-frame
+AIM_STEP       = 4            # pixels per key-hold-frame (keyboard) or encoder click (UART)
+AIM_MAX_X      = 120          # max horizontal aim offset from center (px)
+AIM_MAX_Y      = 75           # max vertical aim offset from center (px)

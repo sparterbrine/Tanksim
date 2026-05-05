@@ -59,10 +59,29 @@ class Player:
 
         self._cd = max(0.0, self._cd - dt)
 
-    def shoot(self):
+    def update_differential(self, left_tread: float, right_tread: float, dt: float):
+        """Differential-drive update from physical tread inputs (-1..1 each)."""
+        # angular: positive = turn right, matching (right - left) convention
+        angular = (right_tread - left_tread) / 2.0
+        self.angle += angular * PLAYER_ROT_SPEED
+
+        fwd = (left_tread + right_tread) / 2.0
+        dx  = math.cos(self.angle) * PLAYER_SPEED * fwd
+        dy  = math.sin(self.angle) * PLAYER_SPEED * fwd
+        if not is_wall(self.x + dx, self.y):
+            self.x += dx
+        if not is_wall(self.x, self.y + dy):
+            self.y += dy
+
+        self._cd = max(0.0, self._cd - dt)
+
+    def shoot(self, angle: float = None):
+        """Fire a bullet. Uses the given angle (periscope aim) or self.angle."""
         if self._cd <= 0.0:
             self._cd = SHOOT_COOLDOWN
-            return Bullet(self.x, self.y, self.angle, is_player=True)
+            return Bullet(self.x, self.y,
+                          self.angle if angle is None else angle,
+                          is_player=True)
         return None
 
     def take_damage(self, dmg: int):

@@ -40,7 +40,7 @@ class Renderer:
             sky_w = self._sky_tex.shape[1]
             angles = pa + self._col_angles
             sky_x  = (angles * (sky_w / TWO_PI)).astype(np.int32) % sky_w
-            buf[:hh, :] = self._sky_tex[:, sky_x]
+            buf[:hh, :] = self._sky_tex[:hh, sky_x]
         else:
             buf[:hh, :] = self._sky
 
