@@ -178,6 +178,51 @@ def draw_overlay(surface, line1, line2, font, color=(255, 255, 255)):
     surface.blit(t2, (sw // 2 - t2.get_width() // 2, sh // 2 + 20))
 
 
+def draw_title_screen(surface, title_font, font, small_font, ticks: int):
+    sw, sh = surface.get_size()
+    surface.fill((8, 8, 12))
+
+    # Draw a tank silhouette using basic rects (top-down view, centred)
+    cx, cy = sw // 2, sh // 2 - 60
+    hull_col  = (40, 65, 35)
+    track_col = (28, 42, 22)
+    pygame.draw.rect(surface, track_col, (cx - 54, cy - 22, 16, 44), border_radius=4)
+    pygame.draw.rect(surface, track_col, (cx + 38, cy - 22, 16, 44), border_radius=4)
+    pygame.draw.rect(surface, hull_col,  (cx - 38, cy - 18, 76, 36), border_radius=6)
+    pygame.draw.rect(surface, (50, 80, 42), (cx - 20, cy - 12, 40, 24), border_radius=4)
+    pygame.draw.rect(surface, (55, 88, 46), (cx,      cy - 3,  46,  6), border_radius=3)
+
+    # Title
+    shadow = title_font.render("TANKSIM", True, (18, 38, 12))
+    title  = title_font.render("TANKSIM", True, (72, 172, 58))
+    tx = sw // 2 - title.get_width() // 2
+    ty = sh // 5
+    surface.blit(shadow, (tx + 5, ty + 5))
+    surface.blit(title,  (tx,     ty))
+
+    # Separator lines
+    lw = 260
+    ly = ty + title.get_height() + 14
+    pygame.draw.line(surface, (45, 100, 38), (sw // 2 - lw, ly), (sw // 2 + lw, ly), 1)
+
+    sub = small_font.render("DOOM-STYLE TANK COMBAT SIMULATOR", True, (75, 140, 65))
+    surface.blit(sub, (sw // 2 - sub.get_width() // 2, ly + 8))
+
+    # Blinking start prompt (toggle every 600 ms)
+    if (ticks // 600) % 2 == 0:
+        prompt = font.render("[ PRESS ENTER TO START ]", True, (130, 210, 90))
+        surface.blit(prompt, (sw // 2 - prompt.get_width() // 2, sh * 3 // 4 - 18))
+
+    quit_t = small_font.render("ESC — QUIT", True, (85, 85, 85))
+    surface.blit(quit_t, (sw // 2 - quit_t.get_width() // 2, sh * 3 // 4 + 26))
+
+    ctrl = small_font.render(
+        "WASD — MOVE    Q/E — PERISCOPE    Z/X/C/V — AIM    SPACE — FIRE",
+        True, (55, 90, 50)
+    )
+    surface.blit(ctrl, (sw // 2 - ctrl.get_width() // 2, sh - 30))
+
+
 # ---------------------------------------------------------------------------
 # Game state factory
 # ---------------------------------------------------------------------------
@@ -210,6 +255,7 @@ def main():
 
     font       = pygame.font.SysFont("monospace", 28, bold=True)
     small_font = pygame.font.SysFont("monospace", 16)
+    title_font = pygame.font.SysFont("monospace", 90, bold=True)
 
     # --- main-view rendering ---
     textures    = load_textures()
@@ -238,7 +284,6 @@ def main():
 
     # --- audio ---
     music_player          = MusicPlayer()
-    music_player.play_background("assets/combat_bgm.ogg")
     music_changed_for_end = False
     sfx                   = SoundEffects()
 
@@ -247,6 +292,8 @@ def main():
     game_over   = False
     victory     = False
     gun_flash_t = 0.0
+    on_title             = True
+    title_music_started  = False
 
     # Periscope state (independent of tank heading)
     peri_angle = PLAYER_SPAWN_ANGLE
@@ -263,15 +310,29 @@ def main():
         if inp.quit:
             pygame.quit(); sys.exit()
 
+        if on_title:
+            if not title_music_started:
+                music_player.play_background("assets/title_bgm.ogg")
+                title_music_started = True
+            if any(ev.type == pygame.KEYDOWN and ev.key in (pygame.K_RETURN, pygame.K_KP_ENTER)
+                   for ev in events):
+                on_title              = False
+                player, enemies, bullets = new_game()
+                game_over             = False
+                victory               = False
+                music_changed_for_end = False
+                peri_angle            = PLAYER_SPAWN_ANGLE
+                peri_aim_x            = 0
+                peri_aim_y            = 0
+                music_player.play_background("assets/combat_bgm.ogg")
+            draw_title_screen(screen, title_font, font, small_font,
+                              pygame.time.get_ticks())
+            pygame.display.flip()
+            continue
+
         if inp.restart:
-            player, enemies, bullets = new_game()
-            game_over             = False
-            victory               = False
-            music_changed_for_end = False
-            peri_angle            = player.angle
-            peri_aim_x            = 0
-            peri_aim_y            = 0
-            music_player.play_background("assets/combat_bgm.ogg")
+            on_title            = True
+            title_music_started = False
 
         # Periscope + aim state update
         peri_angle  = (peri_angle + inp.peri_delta) % math.tau
