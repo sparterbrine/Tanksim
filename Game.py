@@ -16,7 +16,7 @@ import pygame
 
 from settings import (WIDTH, HEIGHT, FPS, TITLE,
                       MINIMAP_SCALE, MINIMAP_MARGIN,
-                      PLAYER_MAX_HP, BULLET_DAMAGE, BULLET_HIT_RADIUS)
+                      PLANE_LEN, PLAYER_MAX_HP, BULLET_DAMAGE, BULLET_HIT_RADIUS)
 from map_data  import MAP, MAP_W, MAP_H, MAP_NP, PLAYER_SPAWN, PLAYER_SPAWN_ANGLE, ENEMY_SPAWNS
 from textures  import load_textures
 from raycaster import Raycaster, CUDA_AVAILABLE
@@ -24,8 +24,18 @@ from renderer  import Renderer
 from player    import Player
 from enemy     import Enemy
 from sprites   import SpriteRenderer
-from sprites   import SpriteRenderer
-from audio     import MusicPlayer  # <--- Add this line
+from audio     import MusicPlayer, SoundEffects
+
+
+def _cam_project(ox, oy, px, py, pa):
+    """Return camera-space (tx, tz) for a world point. tz > 0 means in front."""
+    dx, dy   = ox - px, oy - py
+    dir_x, dir_y   = math.cos(pa), math.sin(pa)
+    plane_x, plane_y = -dir_y * PLANE_LEN, dir_x * PLANE_LEN
+    inv_det  = 1.0 / (plane_x * dir_y - dir_x * plane_y)
+    tx = inv_det * ( dir_y   * dx - dir_x   * dy)
+    tz = inv_det * (-plane_y * dx + plane_x * dy)
+    return tx, tz
 
 
 # ---------------------------------------------------------------------------
@@ -160,7 +170,8 @@ def main():
     # --- NEW AUDIO INITIALIZATION ---
     music_player = MusicPlayer()
     music_player.play_background("assets/combat_bgm.ogg")
-    music_changed_for_end = False # Tracks if we've already swapped to the end-game music
+    music_changed_for_end = False
+    sfx = SoundEffects()
 
     player, enemies, bullets = new_game()
     game_over     = False
@@ -183,12 +194,13 @@ def main():
                     game_over = False
                     victory   = False
                     music_changed_for_end = False
-                    music_player.play_background("assets/combat_bgm.ogg")
+                    music_player.play_background("assets/combat_bgm.wav")
                 if event.key == pygame.K_SPACE and not game_over and not victory:
                     b = player.shoot()
                     if b:
                         bullets.append(b)
                         gun_flash_t = 0.12
+                        sfx.shoot()
 
         # ---- update --------------------------------------------------------
         if not game_over and not victory:
@@ -207,15 +219,47 @@ def main():
                     if math.hypot(b.x - player.x, b.y - player.y) < BULLET_HIT_RADIUS:
                         player.take_damage(BULLET_DAMAGE)
                         b.alive = False
+                        sfx.player_hit()
 
             # Update enemies
             for e in enemies[:]:
                 if not e.alive:
                     enemies.remove(e)
                     continue
-                new_b = e.update(player.x, player.y, dt, bullets)
+                new_b = e.update(player.x, player.y, dt)
                 if new_b:
                     bullets.append(new_b)
+
+            # Player bullet → enemy: screen-space visual hit
+            # A hit registers when the bullet's screen column overlaps the enemy
+            # sprite's column range — naturally scales with distance.
+            for b in bullets[:]:
+                if not b.is_player or not b.alive:
+                    continue
+                tx_b, tz_b = _cam_project(b.x, b.y, player.x, player.y, player.angle)
+                if tz_b <= 0:
+                    continue
+                for e in enemies:
+                    if not e.alive:
+                        continue
+                    tx_e, tz_e = _cam_project(e.x, e.y, player.x, player.y, player.angle)
+                    if tz_e <= 0:
+                        continue
+                    # Bullet must be within ±0.5 world units of the enemy's depth
+                    if not (tz_e - 0.5 <= tz_b <= tz_e + 0.5):
+                        continue
+                    bsx = (WIDTH  / 2) * (1 + tx_b / tz_b)
+                    esx = (WIDTH  / 2) * (1 + tx_e / tz_e)
+                    half_px = (HEIGHT / tz_e) * 0.325   # sprite visual half-width
+                    if abs(bsx - esx) < half_px:
+                        e.hp -= BULLET_DAMAGE
+                        b.alive = False
+                        if e.hp <= 0:
+                            e.alive = False
+                            sfx.enemy_destroyed()
+                        else:
+                            sfx.hit_enemy()
+                        break
 
             if not player.alive:
                 game_over = True
@@ -235,9 +279,8 @@ def main():
 
         renderer.draw(screen, wh, wt, wx, ws, zb, player.x, player.y, player.angle)
         sprite_rend.render(screen, enemies, bullets,
-                           player.x, player.y, player.angle, zb)
-        sprite_rend.debug_draw_hitboxes(screen, enemies,
-                                        player.x, player.y, player.angle)
+                           player.x, player.y, player.angle, zb, dt)
+
 
         gun_flash_t = max(0.0, gun_flash_t - dt)
         if gun_flash_t > 0:
