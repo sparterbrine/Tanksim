@@ -21,6 +21,71 @@ _STEP      = 2 * math.pi / N_FRAMES
 
 
 # ---------------------------------------------------------------------------
+# Explosion
+# ---------------------------------------------------------------------------
+
+class Explosion:
+    __slots__ = ('x', 'y', 'age', 'duration', 'alive')
+
+    def __init__(self, x: float, y: float, duration: float = 0.90):
+        self.x        = x
+        self.y        = y
+        self.age      = 0.0
+        self.duration = duration
+        self.alive    = True
+
+
+def _make_explosion_frames(n: int = 14, size: int = 128) -> list:
+    """Draw each frame on a 10×10 canvas then upscale — gives chunky pixel-art blocks."""
+    frames = []
+    LOW    = 10
+    cx, cy = LOW // 2, LOW // 2
+
+    for i in range(n):
+        t     = i / max(n - 1, 1)
+        small = pygame.Surface((LOW, LOW), pygame.SRCALPHA)
+        rng   = random.Random(i * 7 + 13)   # stable per-frame randomness
+
+        r_out = max(1, int(LOW * 0.46 * math.sin(min(t * 1.7, math.pi))))
+        r_mid = max(1, int(r_out * 0.65))
+        r_in  = max(1, int(r_mid * 0.65))
+
+        fade   = max(0.0, 1.0 - t) ** 1.2
+        fire_g = max(20, int(150 - t * 130))
+
+        # Outer dark smoke
+        pygame.draw.circle(small, (28, 14, 6,   int(210 * fade)),                       (cx, cy), r_out)
+        # Orange fire ring
+        pygame.draw.circle(small, (215, fire_g, 0, int(235 * fade)),                    (cx, cy), r_mid)
+        # Yellow core
+        pygame.draw.circle(small, (255, 220, 45, int(255 * max(0.0, 1.0 - t * 1.6))), (cx, cy), r_in)
+        # White flash (first ~28 %)
+        if t < 0.28:
+            fa = int(255 * (1.0 - t / 0.28))
+            pygame.draw.circle(small, (255, 255, 255, fa), (cx, cy), max(1, r_in))
+
+        # Pixel sparks scattered outside the main ring
+        if t < 0.70 and r_out >= 2:
+            for _ in range(rng.randint(2, 5)):
+                angle = rng.uniform(0, math.tau)
+                dist  = rng.uniform(r_out * 0.8, min(r_out * 1.6, LOW // 2 - 1))
+                sx    = int(cx + math.cos(angle) * dist)
+                sy    = int(cy + math.sin(angle) * dist)
+                if 0 <= sx < LOW and 0 <= sy < LOW:
+                    col = rng.choice([
+                        (255, 240, 80,  int(230 * fade)),
+                        (255, 160, 0,   int(200 * fade)),
+                        (255, 255, 200, int(255 * fade)),
+                    ])
+                    small.set_at((sx, sy), col)
+
+        # Nearest-neighbour upscale → each low-res pixel becomes a fat square block
+        frames.append(pygame.transform.scale(small, (size, size)))
+
+    return frames
+
+
+# ---------------------------------------------------------------------------
 # Smoke particle
 # ---------------------------------------------------------------------------
 
@@ -141,8 +206,9 @@ class SpriteRenderer:
         self.sh = sh
 
         self._enemy_frames, self._enemy_base, label = _load_enemy_frames()
-        self.bullet_sprite       = make_bullet_sprite(16)
-        self.enemy_bullet_sprite = make_enemy_bullet_sprite(64)
+        self.bullet_sprite        = make_bullet_sprite(16)
+        self.enemy_bullet_sprite  = make_enemy_bullet_sprite(64)
+        self._explosion_frames    = _make_explosion_frames()
         print(f"[Sprites] Enemy: {label}")
 
     # ------------------------------------------------------------------
@@ -173,7 +239,7 @@ class SpriteRenderer:
             return pygame.transform.rotate(self._enemy_base, rot_deg)
 
     # ------------------------------------------------------------------
-    def render(self, surface, enemies, bullets, px, py, pa, z_buf, dt=0.016):
+    def render(self, surface, enemies, bullets, px, py, pa, z_buf, dt=0.016, explosions=None):
         # --- smoke puff lifecycle ---
         for e in enemies:
             if not e.alive:
@@ -221,6 +287,13 @@ class SpriteRenderer:
                         color    = color,
                     ))
 
+        # --- age explosions ---
+        if explosions is not None:
+            for ex in explosions:
+                ex.age += dt
+                if ex.age >= ex.duration:
+                    ex.alive = False
+
         # --- collect visible objects ---
         objs = []
 
@@ -239,6 +312,16 @@ class SpriteRenderer:
                 spr = self.bullet_sprite if b.is_player else self.enemy_bullet_sprite
                 objs.append((tz, b.x, b.y, spr, None))
 
+        if explosions is not None:
+            nf = len(self._explosion_frames)
+            for ex in explosions:
+                if not ex.alive:
+                    continue
+                _, tz = self._project(ex.x, ex.y, px, py, pa)
+                if tz > 0.1:
+                    fi  = min(int(ex.age / ex.duration * nf), nf - 1)
+                    objs.append((tz, ex.x, ex.y, self._explosion_frames[fi], ex))
+
         # --- painter's algorithm: far → near ---
         objs.sort(key=lambda o: -o[0])
 
@@ -252,6 +335,10 @@ class SpriteRenderer:
             elif raw_sprite is self.enemy_bullet_sprite:
                 sprite_h = max(10, min(80, int(200 / tz)))
                 draw_sy  = self.sh // 2 - sprite_h // 2
+            elif isinstance(e, Explosion):
+                full_h   = abs(int(self.sh / tz))
+                sprite_h = int(full_h * 1.5)
+                draw_sy  = self.sh // 2 - sprite_h // 2
             else:
                 full_h   = abs(int(self.sh / tz))
                 sprite_h = int(full_h * 0.65)
@@ -263,7 +350,7 @@ class SpriteRenderer:
 
             # Vibration: jitter x (and a little y) proportional to damage
             vib_x = vib_y = 0
-            if e is not None:
+            if e is not None and not isinstance(e, Explosion):
                 damage = max(0.0, 1.0 - e.hp / ENEMY_MAX_HP)
                 if damage > 0.25:
                     amp   = max(1, round((damage - 0.25) / 0.75 * 4))
@@ -283,7 +370,7 @@ class SpriteRenderer:
                                  pygame.Rect(sx - draw_sx, 0, 1, sprite_h))
 
             # Draw smoke puffs for this enemy (in front of sprite)
-            if e is not None:
+            if e is not None and not isinstance(e, Explosion):
                 for p in e.smoke_puffs:
                     tx_p, tz_p = self._project(p.wx, p.wy, px, py, pa)
                     if tz_p <= 0.1:

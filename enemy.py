@@ -16,6 +16,8 @@ class Enemy:
         self.alive       = True
         self._cd         = random.uniform(0, ENEMY_SHOOT_COOLDOWN)
         self.smoke_puffs = []
+        self._wander_angle = self.angle
+        self._wander_timer = random.uniform(1.5, 3.5)
 
     def get_dist(self, px: float, py: float) -> float:
         return math.hypot(self.x - px, self.y - py)
@@ -31,19 +33,39 @@ class Enemy:
         if dist < 0.01:
             return None
 
-        # Gradually rotate toward player rather than snapping
-        target = math.atan2(dy, dx)
-        delta  = (target - self.angle + math.pi) % math.tau - math.pi
-        max_turn = ENEMY_TURN_SPEED * dt
-        self.angle += math.copysign(min(abs(delta), max_turn), delta)
-
         if dist > ENEMY_DETECTION_RANGE:
+            # ---- wander ----
+            self._wander_timer -= dt
+            if self._wander_timer <= 0:
+                self._wander_angle = random.uniform(0, math.tau)
+                self._wander_timer = random.uniform(1.5, 3.5)
+
+            wdelta = (self._wander_angle - self.angle + math.pi) % math.tau - math.pi
+            self.angle += math.copysign(min(abs(wdelta), ENEMY_TURN_SPEED * dt), wdelta)
+
+            spd = ENEMY_SPEED * 0.6
+            mx  = math.cos(self.angle) * spd
+            my  = math.sin(self.angle) * spd
+            if not is_wall(self.x + mx, self.y):
+                self.x += mx
+            else:
+                self._wander_angle = self.angle + random.uniform(math.pi * 0.5, math.pi * 1.5)
+                self._wander_timer = random.uniform(1.0, 2.5)
+            if not is_wall(self.x, self.y + my):
+                self.y += my
+            else:
+                self._wander_angle = self.angle + random.uniform(math.pi * 0.5, math.pi * 1.5)
+                self._wander_timer = random.uniform(1.0, 2.5)
+
             return None
 
-        # Drive forward in current facing direction — creates arc movement.
-        # Speed scales with alignment so the tank slows while turning.
+        # ---- chase + shoot ----
+        target = math.atan2(dy, dx)
+        delta  = (target - self.angle + math.pi) % math.tau - math.pi
+        self.angle += math.copysign(min(abs(delta), ENEMY_TURN_SPEED * dt), delta)
+
         if dist > 1.2:
-            alignment = math.cos(delta)   # 1 = facing player, 0 = sideways, <0 = facing away
+            alignment = math.cos(delta)
             if alignment > 0:
                 spd = ENEMY_SPEED * alignment
                 mx  = math.cos(self.angle) * spd
@@ -53,7 +75,6 @@ class Enemy:
                 if not is_wall(self.x, self.y + my):
                     self.y += my
 
-        # Shoot — only when front-facing sprite is shown (same ±35° band)
         self._cd = max(0.0, self._cd - dt)
         if self._cd <= 0.0 and dist < ENEMY_SHOOT_RANGE and abs(delta) < math.radians(35):
             self._cd = ENEMY_SHOOT_COOLDOWN

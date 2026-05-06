@@ -94,14 +94,14 @@ class MusicPlayer:
         # mixer already initialized by pygame.init() in main
         pygame.mixer.music.set_volume(1.0)
 
-    def play_background(self, filepath="assets/combat_bgm.ogg"):
+    def play_background(self, filepath="assets/combat_bgm.ogg", start=0.0):
         path = _abs(filepath)
         if not os.path.exists(path):
             print(f"[Audio] Warning: '{path}' not found — no background music.")
             return
         try:
             pygame.mixer.music.load(path)
-            pygame.mixer.music.play(-1)
+            pygame.mixer.music.play(-1, start)
             print(f"[Audio] Playing background: {os.path.basename(path)}")
         except pygame.error as e:
             print(f"[Audio] Error loading '{path}': {e}")

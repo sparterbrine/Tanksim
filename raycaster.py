@@ -10,17 +10,11 @@ from settings import FOV, NUM_RAYS, HEIGHT, MAX_STEPS
 # CUDA setup
 # ---------------------------------------------------------------------------
 CUDA_AVAILABLE = False
+
 try:
     from numba import cuda
-    cuda.detect()          # raises if no CUDA device found
-    CUDA_AVAILABLE = True
-except Exception:
-    pass
+    cuda.detect()          # raises if no CUDA device / driver found
 
-# ---------------------------------------------------------------------------
-# CUDA kernel  (one thread per screen column)
-# ---------------------------------------------------------------------------
-if CUDA_AVAILABLE:
     @cuda.jit
     def _cast_kernel(wall_h, wall_t, wall_wx, wall_side, z_buf,
                      map_grid, mw, mh,
@@ -36,7 +30,6 @@ if CUDA_AVAILABLE:
         mx = int(px)
         my = int(py)
 
-        # Avoid division by zero
         ddx = 1e30 if abs(rdx) < 1e-15 else abs(1.0 / rdx)
         ddy = 1e30 if abs(rdy) < 1e-15 else abs(1.0 / rdy)
 
@@ -92,6 +85,11 @@ if CUDA_AVAILABLE:
             wall_wx[col]   = 0.0
             wall_side[col] = 0
             z_buf[col]     = 1e30
+
+    CUDA_AVAILABLE = True   # only set after kernel compiles successfully
+
+except Exception:
+    pass
 
 
 # ---------------------------------------------------------------------------
@@ -178,27 +176,38 @@ class Raycaster:
         else:
             print("[Raycaster] CPU mode (no CUDA device found)")
 
+    def update_map(self, map_np: np.ndarray):
+        self.map_np = map_np
+        self.mw     = map_np.shape[1]
+        self.mh     = map_np.shape[0]
+        if self.use_cuda:
+            self._d_map = self._cuda.to_device(map_np)
+
     def cast(self, px: float, py: float, pa: float):
         """
         Returns (wall_h, wall_t, wall_wx, wall_side, z_buf) — one entry per column.
         """
         if self.use_cuda:
-            _cast_kernel[self._blocks, self._tpb](
-                self._d_wh, self._d_wt, self._d_wx, self._d_ws, self._d_zb,
-                self._d_map, self.mw, self.mh,
-                float(px), float(py), float(pa),
-                float(FOV), self.sw, self.sh,
-            )
-            self._cuda.synchronize()
-            return (
-                self._d_wh.copy_to_host(),
-                self._d_wt.copy_to_host(),
-                self._d_wx.copy_to_host(),
-                self._d_ws.copy_to_host(),
-                self._d_zb.copy_to_host(),
-            )
-        else:
-            return _cast_cpu(
-                self.map_np, self.mw, self.mh,
-                px, py, pa, FOV, self.sw, self.sh,
-            )
+            try:
+                _cast_kernel[self._blocks, self._tpb](
+                    self._d_wh, self._d_wt, self._d_wx, self._d_ws, self._d_zb,
+                    self._d_map, self.mw, self.mh,
+                    float(px), float(py), float(pa),
+                    float(FOV), self.sw, self.sh,
+                )
+                self._cuda.synchronize()
+                return (
+                    self._d_wh.copy_to_host(),
+                    self._d_wt.copy_to_host(),
+                    self._d_wx.copy_to_host(),
+                    self._d_ws.copy_to_host(),
+                    self._d_zb.copy_to_host(),
+                )
+            except Exception as e:
+                print(f"[Raycaster] CUDA kernel failed ({e.__class__.__name__}) — falling back to CPU")
+                self.use_cuda = False
+
+        return _cast_cpu(
+            self.map_np, self.mw, self.mh,
+            px, py, pa, FOV, self.sw, self.sh,
+        )

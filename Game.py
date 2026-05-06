@@ -24,16 +24,17 @@ import argparse
 import pygame
 
 from settings import (WIDTH, HEIGHT, FPS, TITLE,
-                      PLANE_LEN,
+                      FOV, PLANE_LEN,
                       PLAYER_MAX_HP, BULLET_DAMAGE, BULLET_HIT_RADIUS,
-                      PERI_W, PERI_H, PERI_MARGIN, AIM_MAX_X, AIM_MAX_Y)
-from map_data       import MAP_NP, PLAYER_SPAWN, PLAYER_SPAWN_ANGLE, ENEMY_SPAWNS
+                      PERI_W, PERI_H, PERI_MARGIN, AIM_MAX_X, AIM_STEP,
+                      ZOOM_MIN, ZOOM_MAX, ZOOM_STEP)
+import map_data
 from textures       import load_textures
 from raycaster      import Raycaster, CUDA_AVAILABLE
 from renderer       import Renderer
 from player         import Player
 from enemy          import Enemy
-from sprites        import SpriteRenderer
+from sprites        import SpriteRenderer, Explosion
 from audio          import MusicPlayer, SoundEffects
 from input_handler  import InputState, KeyboardInput, UARTInput
 
@@ -60,13 +61,8 @@ def _cam_project(ox, oy, px, py, pa):
 def draw_periscope(surface, peri_surf, scan_overlay,
                    peri_raycaster, peri_renderer, peri_sprites,
                    px, py, peri_angle, player_angle,
-                   aim_x, aim_y, enemies, bullets, dt, small_font):
-    """
-    Render the periscope viewport and blit it to the screen, replacing the
-    minimap.  The periscope looks in peri_angle from the player's world position.
-    The aim reticle is offset by aim_x / aim_y (pixels from viewport centre).
-    """
-    PAD = 4   # border thickness
+                   aim_x, zoom, enemies, bullets, explosions, dt, small_font):
+    PAD = 4
 
     # --- 3-D view (walls, floor, sky) ---
     wh, wt, wx, ws, zb = peri_raycaster.cast(px, py, peri_angle)
@@ -74,24 +70,36 @@ def draw_periscope(surface, peri_surf, scan_overlay,
 
     # --- sprites (enemies + bullets) ---
     peri_sprites.render(peri_surf, enemies, bullets,
-                        px, py, peri_angle, zb, dt)
+                        px, py, peri_angle, zb, dt, explosions=explosions)
 
-    # --- CRT scanlines (pre-built, blitted once) ---
+    # --- digital zoom: crop centre and upscale ---
+    if zoom > 1.0:
+        crop_w = max(1, int(PERI_W / zoom))
+        crop_h = max(1, int(PERI_H / zoom))
+        ox = (PERI_W - crop_w) // 2
+        oy = (PERI_H - crop_h) // 2
+        cropped = peri_surf.subsurface((ox, oy, crop_w, crop_h)).copy()
+        scaled  = pygame.transform.scale(cropped, (PERI_W, PERI_H))
+        peri_surf.blit(scaled, (0, 0))
+
+    # --- CRT scanlines ---
     peri_surf.blit(scan_overlay, (0, 0))
 
-    # --- aim reticle ---
+    # --- zoom readout (inside viewport, bottom-right) ---
+    GREEN = (0, 220, 80)
+    zoom_lbl = small_font.render(f"ZOOM  {zoom:.1f}x", True, GREEN)
+    peri_surf.blit(zoom_lbl, (PERI_W - zoom_lbl.get_width() - 4,
+                               PERI_H - zoom_lbl.get_height() - 4))
+
+    # --- aim reticle (horizontal offset only; vertically centred) ---
     cx = PERI_W // 2 + aim_x
-    cy = PERI_H // 2 + aim_y
-    GREEN      = (0, 220, 80)
-    GREEN_DIM  = (0, 80, 30)
+    cy = PERI_H // 2
+    GREEN_DIM = (0, 80, 30)
 
-    # Reference dot + line when aim is off-centre
-    if aim_x != 0 or aim_y != 0:
-        pygame.draw.circle(peri_surf, GREEN_DIM, (PERI_W // 2, PERI_H // 2), 3, 1)
-        pygame.draw.line(peri_surf, GREEN_DIM,
-                         (PERI_W // 2, PERI_H // 2), (cx, cy), 1)
+    if aim_x != 0:
+        pygame.draw.circle(peri_surf, GREEN_DIM, (PERI_W // 2, cy), 3, 1)
+        pygame.draw.line(peri_surf, GREEN_DIM, (PERI_W // 2, cy), (cx, cy), 1)
 
-    # Outer ring + cross
     r, gap, lw = 14, 6, 2
     pygame.draw.circle(peri_surf, GREEN, (cx, cy), r, lw)
     pygame.draw.line(peri_surf, GREEN, (cx - r - gap, cy), (cx - gap,     cy), lw)
@@ -102,16 +110,15 @@ def draw_periscope(surface, peri_surf, scan_overlay,
     # --- blit to screen with border ---
     bx, by = PERI_MARGIN, PERI_MARGIN
     outer = pygame.Rect(bx - PAD, by - PAD, PERI_W + PAD * 2, PERI_H + PAD * 2)
-    pygame.draw.rect(surface, (0, 40, 15), outer)          # dark green fill
+    pygame.draw.rect(surface, (0, 40, 15), outer)
     surface.blit(peri_surf, (bx, by))
-    pygame.draw.rect(surface, (0, 180, 60), outer, 2)      # bright green border
+    pygame.draw.rect(surface, (0, 180, 60), outer, 2)
 
     # --- labels below the viewport ---
     label_y = by + PERI_H + PAD + 2
     surface.blit(small_font.render("PERISCOPE", True, (0, 180, 60)),
                  (bx, label_y))
 
-    # Bearing of periscope relative to tank hull
     rel_deg = math.degrees(peri_angle - player_angle) % 360
     if rel_deg > 180:
         rel_deg -= 360
@@ -182,7 +189,7 @@ def draw_title_screen(surface, title_font, font, small_font, ticks: int):
     sw, sh = surface.get_size()
     surface.fill((8, 8, 12))
 
-    # Draw a tank silhouette using basic rects (top-down view, centred)
+    # Draw a tank silhouette using basic rects (top-down view, barrel facing up)
     cx, cy = sw // 2, sh // 2 - 60
     hull_col  = (40, 65, 35)
     track_col = (28, 42, 22)
@@ -190,7 +197,7 @@ def draw_title_screen(surface, title_font, font, small_font, ticks: int):
     pygame.draw.rect(surface, track_col, (cx + 38, cy - 22, 16, 44), border_radius=4)
     pygame.draw.rect(surface, hull_col,  (cx - 38, cy - 18, 76, 36), border_radius=6)
     pygame.draw.rect(surface, (50, 80, 42), (cx - 20, cy - 12, 40, 24), border_radius=4)
-    pygame.draw.rect(surface, (55, 88, 46), (cx,      cy - 3,  46,  6), border_radius=3)
+    pygame.draw.rect(surface, (55, 88, 46), (cx - 3,  cy - 46,  6, 34), border_radius=3)
 
     # Title
     shadow = title_font.render("TANKSIM", True, (18, 38, 12))
@@ -227,11 +234,13 @@ def draw_title_screen(surface, title_font, font, small_font, ticks: int):
 # Game state factory
 # ---------------------------------------------------------------------------
 
-def new_game():
-    player  = Player(*PLAYER_SPAWN, PLAYER_SPAWN_ANGLE)
-    enemies = [Enemy(x, y) for x, y in ENEMY_SPAWNS]
-    bullets = []
-    return player, enemies, bullets
+def new_game(raycaster, peri_raycaster):
+    map_np, spawn, angle, enemy_spawns = map_data.pick_random()
+    raycaster.update_map(map_np)
+    peri_raycaster.update_map(map_np)
+    player  = Player(*spawn, angle)
+    enemies = [Enemy(x, y) for x, y in enemy_spawns]
+    return player, enemies, [], angle
 
 
 # ---------------------------------------------------------------------------
@@ -259,12 +268,12 @@ def main():
 
     # --- main-view rendering ---
     textures    = load_textures()
-    raycaster   = Raycaster(MAP_NP, WIDTH, HEIGHT)
+    raycaster   = Raycaster(map_data.MAP_NP, WIDTH, HEIGHT)
     renderer    = Renderer(WIDTH, HEIGHT, textures)
     sprite_rend = SpriteRenderer(WIDTH, HEIGHT)
 
     # --- periscope rendering ---
-    peri_raycaster = Raycaster(MAP_NP, PERI_W, PERI_H)
+    peri_raycaster = Raycaster(map_data.MAP_NP, PERI_W, PERI_H)
     peri_renderer  = Renderer(PERI_W, PERI_H, textures)
     peri_sprites   = SpriteRenderer(PERI_W, PERI_H)
     peri_surf      = pygame.Surface((PERI_W, PERI_H))
@@ -288,17 +297,19 @@ def main():
     sfx                   = SoundEffects()
 
     # --- game state ---
-    player, enemies, bullets = new_game()
+    player, enemies, bullets, spawn_angle = new_game(raycaster, peri_raycaster)
     game_over   = False
     victory     = False
     gun_flash_t = 0.0
     on_title             = True
     title_music_started  = False
 
+    explosions = []
+
     # Periscope state (independent of tank heading)
-    peri_angle = PLAYER_SPAWN_ANGLE
-    peri_aim_x = 0     # pixels from viewport centre
-    peri_aim_y = 0
+    peri_angle = spawn_angle
+    peri_aim_x = 0       # pixels from viewport centre
+    peri_zoom  = ZOOM_MIN
 
     while True:
         dt = clock.tick(FPS) / 1000.0
@@ -312,18 +323,19 @@ def main():
 
         if on_title:
             if not title_music_started:
-                music_player.play_background("assets/title_bgm.ogg")
+                music_player.play_background("assets/title_bgm.ogg", start=8.0)
                 title_music_started = True
             if any(ev.type == pygame.KEYDOWN and ev.key in (pygame.K_RETURN, pygame.K_KP_ENTER)
                    for ev in events):
                 on_title              = False
-                player, enemies, bullets = new_game()
+                player, enemies, bullets, spawn_angle = new_game(raycaster, peri_raycaster)
                 game_over             = False
                 victory               = False
                 music_changed_for_end = False
-                peri_angle            = PLAYER_SPAWN_ANGLE
-                peri_aim_x            = 0
-                peri_aim_y            = 0
+                explosions            = []
+                peri_angle = spawn_angle
+                peri_aim_x = 0
+                peri_zoom  = ZOOM_MIN
                 music_player.play_background("assets/combat_bgm.ogg")
             draw_title_screen(screen, title_font, font, small_font,
                               pygame.time.get_ticks())
@@ -335,14 +347,15 @@ def main():
             title_music_started = False
 
         # Periscope + aim state update
-        peri_angle  = (peri_angle + inp.peri_delta) % math.tau
-        peri_aim_x  = max(-AIM_MAX_X, min(AIM_MAX_X, peri_aim_x + inp.aim_x_delta))
-        peri_aim_y  = max(-AIM_MAX_Y, min(AIM_MAX_Y, peri_aim_y + inp.aim_y_delta))
+        peri_angle = (peri_angle + inp.peri_delta) % math.tau
+        peri_aim_x = max(-AIM_MAX_X, min(AIM_MAX_X, peri_aim_x + inp.aim_x_delta))
+        peri_zoom  = max(ZOOM_MIN, min(ZOOM_MAX,
+                         peri_zoom - inp.aim_y_delta * ZOOM_STEP / AIM_STEP))
 
         # Fire in the direction the periscope + aim crosshair is pointing
         if inp.fire and not game_over and not victory:
             fire_angle = peri_angle + math.atan(
-                peri_aim_x * 2.0 * PLANE_LEN / PERI_W
+                peri_aim_x / peri_zoom * 2.0 * PLANE_LEN / PERI_W
             )
             b = player.shoot(fire_angle)
             if b:
@@ -400,10 +413,13 @@ def main():
                         b.alive = False
                         if e.hp <= 0:
                             e.alive = False
+                            explosions.append(Explosion(e.x, e.y))
                             sfx.enemy_destroyed()
                         else:
                             sfx.hit_enemy()
                         break
+
+            explosions = [ex for ex in explosions if ex.alive]
 
             if not player.alive:
                 game_over = True
@@ -422,7 +438,8 @@ def main():
         wh, wt, wx, ws, zb = raycaster.cast(player.x, player.y, player.angle)
         renderer.draw(screen, wh, wt, wx, ws, zb, player.x, player.y, player.angle)
         sprite_rend.render(screen, enemies, bullets,
-                           player.x, player.y, player.angle, zb, dt)
+                           player.x, player.y, player.angle, zb, dt,
+                           explosions=explosions)
 
         gun_flash_t = max(0.0, gun_flash_t - dt)
         if gun_flash_t > 0:
@@ -434,7 +451,7 @@ def main():
         draw_periscope(screen, peri_surf, scan_overlay,
                        peri_raycaster, peri_renderer, peri_sprites,
                        player.x, player.y, peri_angle, player.angle,
-                       peri_aim_x, peri_aim_y, enemies, bullets, dt, small_font)
+                       peri_aim_x, peri_zoom, enemies, bullets, explosions, dt, small_font)
 
         draw_hud(screen, player, len(enemies), small_font, font)
 
