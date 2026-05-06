@@ -224,7 +224,7 @@ def draw_title_screen(surface, title_font, font, small_font, ticks: int):
     surface.blit(quit_t, (sw // 2 - quit_t.get_width() // 2, sh * 3 // 4 + 26))
 
     ctrl = small_font.render(
-        "WASD — MOVE    Q/E — PERISCOPE    Z/X/C/V — AIM    SPACE — FIRE",
+        "WASD — MOVE    Q/E — PERISCOPE    Z/X — AIM    SPACE — FIRE    F11 — FULLSCREEN",
         True, (55, 90, 50)
     )
     surface.blit(ctrl, (sw // 2 - ctrl.get_width() // 2, sh - 30))
@@ -254,11 +254,15 @@ def main():
                     help="Use UART physical controls (e.g. /dev/ttyTHS0)")
     ap.add_argument("--baud", type=int, default=115200,
                     help="UART baud rate (default 115200)")
+    ap.add_argument("-f", "--fullscreen", action="store_true",
+                    help="Start in fullscreen mode (toggle with F11)")
     args = ap.parse_args()
 
     # --- pygame ---
     pygame.init()
-    screen = pygame.display.set_mode((WIDTH, HEIGHT))
+    is_fullscreen = args.fullscreen
+    _init_flags  = pygame.SCALED | (pygame.FULLSCREEN if is_fullscreen else 0)
+    screen = pygame.display.set_mode((WIDTH, HEIGHT), _init_flags)
     pygame.display.set_caption(TITLE)
     clock  = pygame.time.Clock()
 
@@ -320,6 +324,11 @@ def main():
 
         if inp.quit:
             pygame.quit(); sys.exit()
+
+        for ev in events:
+            if ev.type == pygame.KEYDOWN and ev.key == pygame.K_F11:
+                is_fullscreen = not is_fullscreen
+                pygame.display.toggle_fullscreen()
 
         if on_title:
             if not title_music_started:
